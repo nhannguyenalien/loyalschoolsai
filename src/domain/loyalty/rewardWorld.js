@@ -27,6 +27,15 @@ export function pickWeightedPrize(prizes, random = secureRandom) {
   return eligible[eligible.length - 1];
 }
 
+/** Số điểm của một giải / kết quả loại "points". Trả 0 nếu là loại khác hoặc chưa cấu hình số điểm. */
+export function prizePoints({ prize_type: type, prize_value_json: valueJson } = {}) {
+  if (type !== "points") return 0;
+  try {
+    const points = Number(JSON.parse(valueJson || "{}")?.points);
+    return Number.isSafeInteger(points) && points > 0 ? points : 0;
+  } catch { return 0; }
+}
+
 export const SPIN_GAMES = new Set(["wheel", "cards", "dice", "slot"]);
 
 /** Cách trình bày lượt chơi. Kết quả luôn do máy chủ quyết định, game chỉ khác về hiệu ứng. */

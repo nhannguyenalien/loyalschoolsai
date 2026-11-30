@@ -1,5 +1,5 @@
 import { requireNonEmpty } from "../../domain/loyalty/points.js";
-import { assertCampaignOpen, normalizeGame, pickWeightedPrize, secureRandom } from "../../domain/loyalty/rewardWorld.js";
+import { assertCampaignOpen, normalizeGame, pickWeightedPrize, prizePoints, secureRandom } from "../../domain/loyalty/rewardWorld.js";
 import { LoyaltyConflictError, LoyaltyNotFoundError, LoyaltyValidationError } from "../../domain/loyalty/errors.js";
 
 const sameCurrency = (campaign, currency) => (campaign.currency || "VND") === currency;
@@ -30,13 +30,24 @@ export async function joinRewardCampaign({ repository, tenant, campaignId, now =
   return repository.joinRewardCampaign(tenant, id, now().toISOString());
 }
 
+/**
+ * Giải "points" được trả ngay: cộng điểm và đánh dấu đã nhận, nhân viên không phải giao tay.
+ * Idempotent nên quay lại cùng idempotency_key sẽ hoàn tất nếu lần trước đứt giữa chừng.
+ */
+async function settleSpin({ repository, tenant, outcome, now }) {
+  const points = prizePoints(outcome.result);
+  if (!points) return outcome;
+  await claimReward({ repository, tenant, resultId: outcome.result.id, input: { claim_note: "Points added automatically." }, now });
+  return { ...outcome, points_awarded: points, balance: await repository.getBalance(tenant, outcome.result.customer_ref) };
+}
+
 export async function spinRewardWorld({ repository, tenant, input, now = () => new Date(), random = secureRandom }) {
   const campaignId = requireNonEmpty(input.campaign_id, "campaign_id", 200);
   const customerRef = requireNonEmpty(input.customer_ref, "customer_ref", 200);
   const idempotencyKey = requireNonEmpty(input.idempotency_key, "idempotency_key", 200);
   const game = normalizeGame(input.game);
   const replay = await repository.findSpinResultByIdempotency(tenant, idempotencyKey);
-  if (replay) return { result: replay, replayed: true };
+  if (replay) return settleSpin({ repository, tenant, outcome: { result: replay, replayed: true }, now });
   const campaign = await repository.getRewardCampaign(campaignId);
   if (!campaign) throw new LoyaltyNotFoundError("Campaign was not found.");
   assertCampaignOpen(campaign, now());
@@ -48,12 +59,13 @@ export async function spinRewardWorld({ repository, tenant, input, now = () => n
   const prizeSlotKey = Number(prize.max_wins) > 0
     ? `prize:${prize.id}:${prize.next_win_number}`
     : `entitlement:${entitlement.id}`;
-  return repository.createSpinResult({
+  const outcome = await repository.createSpinResult({
     tenant, campaign_id: campaignId, customer_ref: customerRef, entitlement_id: entitlement.id,
     prize_id: prize.id, prize_name: prize.name, prize_type: prize.prize_type,
     prize_value_json: prize.value_json || "{}", prize_slot_key: prizeSlotKey, idempotency_key: idempotencyKey,
     status: prize.prize_type === "none" ? "no_win" : "won", game, spun_at: now().toISOString(),
   });
+  return settleSpin({ repository, tenant, outcome, now });
 }
 
 export async function listCustomerRewards({ repository, tenant, customerRef }) {
@@ -68,8 +80,12 @@ export async function claimReward({ repository, tenant, resultId, input = {}, fu
   if (!["won", "claimed"].includes(result.status)) throw new LoyaltyConflictError("This prize cannot be claimed.");
   const note = String(input.claim_note || "").trim();
   if (note.length > 500) throw new LoyaltyValidationError("claim_note must not exceed 500 characters.");
+  // Cộng điểm trước khi ghi "đã nhận": có phiếu nhận nghĩa là điểm đã vào sổ cái.
+  const points = prizePoints(result);
+  if (points) await repository.grantBonusPoints({ tenant, customerRef: result.customer_ref, points, key: `spin-prize:${id}`, note: result.prize_name, now: now() });
   const existing = await repository.findClaimByResult(id);
   if (existing) {
+    if (points && result.status === "won") await repository.markSpinClaimed(id);
     if (fulfillmentService) return fulfillmentService({ repository, tenant, claim: existing, result, input, now });
     return { claim: existing, replayed: true };
   }

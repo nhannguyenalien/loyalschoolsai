@@ -97,7 +97,7 @@ export function createPublicApi({ repository }) {
         const r = await spinRewardWorld({ repository, tenant, input: { campaign_id: input.campaign_id, customer_ref: phone, idempotency_key: `public:${requestId}`, game: "wheel" } });
         if (!r.replayed) await notify([["reward.won", { customer_ref: phone, prize: { id: r.result.prize_id, name: r.result.prize_name, type: r.result.prize_type }, result_id: r.result.id }]]);
         const left = await repository.countAvailableSpins(tenant, phone);
-        return json(r.replayed ? 200 : 201, { replayed: r.replayed, prize: { id: r.result.prize_id, name: r.result.prize_name, prize_type: r.result.prize_type }, spins_left: left.campaigns });
+        return json(r.replayed ? 200 : 201, { replayed: r.replayed, prize: { id: r.result.prize_id, name: r.result.prize_name, prize_type: r.result.prize_type }, points_awarded: r.points_awarded || 0, spins_left: left.campaigns });
       }
       return null;
     } catch (error) {

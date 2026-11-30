@@ -96,9 +96,10 @@
     catch (e) { $('campaign-list').innerHTML = `<div class="text-danger">${esc(e.message)}</div>`; }
   }
 
+  const prizePoints = r => { if (r.prize_type !== 'points') return 0; try { return Number(JSON.parse(r.prize_value_json || '{}').points) || 0; } catch { return 0; } };
   async function loadRewards() {
     const data = await LoyaltyAPI.rewards(customer);
-    $('reward-result').innerHTML = data.rewards.map(r => `<div class="activity"><span class="avatar avatar-md ${r.claim ? 'tone-green' : 'tone-amber'} rounded-circle"><i class="ti ${r.claim ? 'ti-circle-check' : 'ti-gift'}"></i></span><div class="me-auto"><div class="fw-bold">${esc(r.prize_name)}</div><div class="small text-secondary">${T('Won', 'Trúng lúc')} ${esc(fmtDate(r.spun_at || r.created))}${r.claim ? ` · ${T('delivered', 'đã giao')} ${esc(fmtShort(r.claim.claimed_at))}` : ''}</div></div>${r.claim ? `<span class="pill pill-earn">${T('Delivered', 'Đã giao')}</span>` : `<button class="btn btn-sm btn-warning claim-reward" data-result="${esc(r.id)}">${T('Mark delivered', 'Xác nhận đã giao')}</button>`}</div>`).join('')
+    $('reward-result').innerHTML = data.rewards.map(r => `<div class="activity"><span class="avatar avatar-md ${r.claim ? 'tone-green' : 'tone-amber'} rounded-circle"><i class="ti ${r.claim ? 'ti-circle-check' : 'ti-gift'}"></i></span><div class="me-auto"><div class="fw-bold">${esc(r.prize_name)}</div><div class="small text-secondary">${T('Won', 'Trúng lúc')} ${esc(fmtDate(r.spun_at || r.created))}${r.claim ? ` · ${prizePoints(r) ? `+${esc(pts(prizePoints(r)))}` : T('delivered', 'đã giao')} ${esc(fmtShort(r.claim.claimed_at))}` : ''}</div></div>${r.claim ? `<span class="pill pill-earn">${prizePoints(r) ? T('Points added', 'Đã cộng điểm') : T('Delivered', 'Đã giao')}</span>` : `<button class="btn btn-sm btn-warning claim-reward" data-result="${esc(r.id)}" data-points="${prizePoints(r)}">${prizePoints(r) ? T('Add points', 'Cộng điểm') : T('Mark delivered', 'Xác nhận đã giao')}</button>`}</div>`).join('')
       || `<div class="empty-state"><i class="ti ti-gift-off"></i>${T('This customer has not won anything yet.', 'Khách chưa trúng giải nào.')}</div>`;
   }
   async function checkCustomer(ref) {
@@ -111,9 +112,10 @@
 
   $('reward-result').addEventListener('click', async event => {
     const button = event.target.closest('.claim-reward'); if (!button) return;
-    if (!confirm(T('Confirm the store has handed the correct prize to the customer?', 'Xác nhận cửa hàng đã giao đúng phần thưởng cho khách?'))) return;
+    const points = Number(button.dataset.points);
+    if (!points && !confirm(T('Confirm the store has handed the correct prize to the customer?', 'Xác nhận cửa hàng đã giao đúng phần thưởng cho khách?'))) return;
     button.disabled = true;
-    try { await LoyaltyAPI.claim(button.dataset.result, 'Confirmed in Loyal SchoolsAI'); showAlert(T('Prize handover recorded.', 'Đã ghi nhận giao thưởng.')); await loadRewards(); }
+    try { await LoyaltyAPI.claim(button.dataset.result, 'Confirmed in Loyal SchoolsAI'); showAlert(points ? T(`Added ${pts(points)}.`, `Đã cộng ${pts(points)}.`) : T('Prize handover recorded.', 'Đã ghi nhận giao thưởng.')); await loadRewards(); }
     catch (e) { showAlert(e.message, 'danger'); button.disabled = false; }
   });
 
@@ -145,13 +147,13 @@
       await controller.start();                         // chờ khách chọn thẻ / bấm tung / kéo cần
       $('spin-modal').removeEventListener('hidden.bs.modal', onHidden);
       $('spin-close').classList.add('d-none'); $('spin-result').textContent = T('Spinning...', 'Đang quay...');
-      const { result } = await LoyaltyAPI.spin({ campaign_id: campaignId, customer_ref: customer, game, idempotency_key: `spin:${campaignId}:${customer}:${crypto.randomUUID()}` });
+      const { result, points_awarded: added, balance } = await LoyaltyAPI.spin({ campaign_id: campaignId, customer_ref: customer, game, idempotency_key: `spin:${campaignId}:${customer}:${crypto.randomUUID()}` });
       let index = prizes.findIndex(p => p.id === result.prize_id);
       if (index < 0) index = Math.max(0, prizes.findIndex(p => p.name === result.prize_name));
       await controller.reveal(index, result);
-      const won = result.status === 'won';
+      const won = result.status !== 'no_win'; // giải điểm có thể đã ở trạng thái "claimed"
       $('spin-result').textContent = won ? `🎉 ${result.prize_name}` : T('Better luck next time! 🍀', 'Chúc may mắn lần sau! 🍀');
-      $('spin-result-note').textContent = won ? T('Prize recorded — remember to hand it to the customer.', 'Phần thưởng đã được ghi nhận — nhớ bàn giao cho khách.') : T('Play recorded.', 'Lượt chơi đã được ghi nhận.');
+      $('spin-result-note').textContent = added ? T(`Added ${pts(added)} automatically. Balance: ${pts(balance)}.`, `Đã tự cộng ${pts(added)}. Số dư: ${pts(balance)}.`) : won ? T('Prize recorded — remember to hand it to the customer.', 'Phần thưởng đã được ghi nhận — nhớ bàn giao cho khách.') : T('Play recorded.', 'Lượt chơi đã được ghi nhận.');
       if (won) launchConfetti();
       spins = await LoyaltyAPI.spinsFor(customer); statusLine(); renderCampaigns(); await loadRewards();
       if (spinsFor(campaignId) > 0) $('spin-again').classList.remove('d-none');

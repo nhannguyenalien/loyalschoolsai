@@ -76,6 +76,7 @@
     <div class="row g-3">
       <div class="col-6"><label class="form-label">Type</label><select id="p-type" class="form-select"></select></div>
       <div class="col-6"><label class="form-label">Status</label><select id="p-status" class="form-select"><option value="active">Enabled</option><option value="paused">Paused</option><option value="exhausted">Out of stock</option></select></div>
+      <div class="col-12 d-none" id="p-points-wrap"><label class="form-label">Points to add</label><input id="p-points" type="number" min="1" step="1" class="form-control" required disabled></div>
       <div class="col-4"><label class="form-label">Weight</label><input id="p-weight" type="number" min="0.0001" step="any" class="form-control" required></div>
       <div class="col-4"><label class="form-label">Max wins</label><input id="p-max" type="number" min="0" class="form-control"></div>
       <div class="col-4"><label class="form-label">Order</label><input id="p-order" type="number" min="0" class="form-control"></div>
@@ -90,6 +91,9 @@ const KEY = 'loyal_admin_secret';
 const STATUS = { draft: ['Draft', 'secondary'], active: ['Running', 'success'], paused: ['Paused', 'warning'], ended: ['Ended', 'danger'] };
 const PRIZE_TYPES = { none: 'Good luck (no prize)', points: 'Bonus points', voucher: 'Voucher', product: 'Product', partner_code: 'Partner code' };
 let campaigns = [];
+const prizePoints = p => { try { return Number(JSON.parse(p.value_json || '{}').points) || 0; } catch { return 0; } };
+// Ô số điểm chỉ bật cho giải "Bonus points" (disabled để không chặn submit khi đang ẩn).
+function syncPoints(wrap, type) { wrap.classList.toggle('d-none', type !== 'points'); wrap.querySelector('input').disabled = type !== 'points'; }
 const $ = id => document.getElementById(id);
 const secret = () => sessionStorage.getItem(KEY) || '';
 const inputDate = v => v ? new Date(new Date(v).getTime() - new Date(v).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
@@ -115,7 +119,7 @@ function resetForm() {
 function prizeRow(p, totalWeight) {
   const pct = p.status === 'active' && totalWeight ? Number(p.weight) / totalWeight * 100 : 0;
   return `<tr class="${p.status === 'active' ? '' : 'text-secondary'}">
-    <td><b>${esc(p.name)}</b><div class="small text-secondary">${esc(PRIZE_TYPES[p.prize_type] || p.prize_type)}</div></td>
+    <td><b>${esc(p.name)}</b><div class="small text-secondary">${esc(PRIZE_TYPES[p.prize_type] || p.prize_type)}${p.prize_type !== 'points' ? '' : prizePoints(p) ? ` · <b>+${prizePoints(p)}</b>` : ' · <span class="text-danger">no amount set, edit to add</span>'}</div></td>
     <td style="width:170px"><div class="d-flex align-items-center gap-2"><div class="prob flex-fill"><i style="width:${pct}%"></i></div><span class="small fw-bold" style="width:44px">${pct ? pct.toFixed(pct < 10 ? 1 : 0) + '%' : '—'}</span></div></td>
     <td class="small text-secondary text-nowrap">${Number(p.max_wins) ? 'max ' + esc(p.max_wins) : 'unlimited'}</td>
     <td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-secondary edit-prize" data-id="${esc(p.id)}" data-campaign="${esc(p.campaign_id)}"><i class="ti ti-pencil"></i></button>
@@ -135,6 +139,7 @@ function campaignCard(c) {
         <div class="col-md-2 col-6"><input name="weight" type="number" min="0.0001" step="any" value="1" class="form-control" title="Weight (higher wins more often)" required></div>
         <div class="col-md-1 col-6"><input name="max_wins" type="number" min="0" value="0" class="form-control" title="Max wins (0 = unlimited)"></div>
         <div class="col-md-2"><button class="btn btn-outline-success w-100" type="submit"><i class="ti ti-plus me-1"></i>Add</button></div>
+        <div class="col-md-4 offset-md-4 points-wrap d-none"><input name="points" type="number" min="1" step="1" class="form-control" placeholder="Points to add, e.g. 50" aria-label="Points to add" required disabled></div>
       </form>
     </div>
     <div class="card-footer d-flex gap-2"><button class="btn btn-sm btn-outline-primary edit-campaign" data-id="${esc(c.id)}"><i class="ti ti-pencil me-1"></i>Edit campaign</button>
@@ -188,25 +193,33 @@ $('campaigns').addEventListener('click', async event => {
     if (editPrize) {
       const p = (campaigns.find(c => c.id === editPrize.dataset.campaign)?.prizes || []).find(x => x.id === editPrize.dataset.id); if (!p) return;
       $('p-id').value = p.id; $('p-name').value = p.name; $('p-type').value = p.prize_type; $('p-status').value = p.status;
+      $('p-points').value = prizePoints(p) || ''; syncPoints($('p-points-wrap'), p.prize_type);
       $('p-weight').value = p.weight; $('p-max').value = p.max_wins; $('p-order').value = p.sort_order;
       bootstrap.Modal.getOrCreateInstance($('prize-modal')).show();
     }
   } catch (e) { showAlert(e.message, 'danger'); }
 });
+$('campaigns').addEventListener('change', event => {
+  const select = event.target.closest('.prize-form select[name="prize_type"]');
+  if (select) syncPoints(select.form.querySelector('.points-wrap'), select.value);
+});
+$('p-type').addEventListener('change', () => syncPoints($('p-points-wrap'), $('p-type').value));
 $('campaigns').addEventListener('submit', async event => {
   if (!event.target.matches('.prize-form')) return;
   event.preventDefault();
   const f = new FormData(event.target);
   try {
     await send('POST', `/campaigns/${encodeURIComponent(event.target.dataset.campaign)}/prizes`,
-      { name: f.get('name').trim(), prize_type: f.get('prize_type'), weight: Number(f.get('weight')), max_wins: Number(f.get('max_wins') || 0) });
+      { name: f.get('name').trim(), prize_type: f.get('prize_type'), weight: Number(f.get('weight')), max_wins: Number(f.get('max_wins') || 0),
+        ...(f.get('prize_type') === 'points' ? { value: { points: Number(f.get('points')) } } : {}) });
     showAlert('Prize added.'); await load();
   } catch (e) { showAlert(e.message, 'danger'); }
 });
 onSubmit('prize-edit-form', async () => {
   await send('PATCH', `/prizes/${encodeURIComponent($('p-id').value)}`, {
     name: $('p-name').value.trim(), prize_type: $('p-type').value, status: $('p-status').value,
-    weight: Number($('p-weight').value), max_wins: Number($('p-max').value || 0), sort_order: Number($('p-order').value || 0)
+    weight: Number($('p-weight').value), max_wins: Number($('p-max').value || 0), sort_order: Number($('p-order').value || 0),
+    ...($('p-type').value === 'points' ? { value: { points: Number($('p-points').value) } } : {})
   });
   bootstrap.Modal.getInstance($('prize-modal'))?.hide(); showAlert('Prize saved.'); await load();
 });
