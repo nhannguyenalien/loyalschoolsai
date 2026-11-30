@@ -45,6 +45,8 @@ Cùng chương trình Reward World, cùng bộ giải thưởng và cùng lượ
 - **Xúc xắc**: 1 viên (≤ 6 giải) hoặc 2 viên (7–11 giải); mỗi mặt/tổng ứng với một giải.
 - **Slot**: trúng = ba biểu tượng giống nhau của giải đó; không trúng = ba biểu tượng khác nhau.
 
+Giải vòng quay loại `points` (số điểm đặt ở `admin.html`, lưu trong `value.points`) được **tự cộng vào sổ cái ngay khi trúng**; các loại giải khác do nhân viên giao tay.
+
 Quà hiện vật (`gift`) tạo phiếu ở bảng **Quà chờ giao** (`game_gifts`) để nhân viên bấm "Đã giao".
 
 Chưa làm: Lucky Number.

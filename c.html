@@ -191,7 +191,8 @@
       await game.reveal(Math.max(0, campaign.prizes.findIndex(p => p.id === r.prize.id)), r.prize);
       const lost = r.prize.prize_type === 'none';
       $('spin-result').textContent = lost ? `🍀 ${r.prize.name}` : `🎁 ${T('You won', 'Bạn trúng')}: ${r.prize.name}`;
-      if (!lost) { launchConfetti(); showAlert(T('Congratulations! Show your phone number to staff to collect your prize.', 'Chúc mừng! Hãy đưa số điện thoại cho nhân viên để nhận quà.')); }
+      if (r.points_awarded) { launchConfetti(); showAlert(T(`+${pts(r.points_awarded)} added to your balance 🎉`, `Đã cộng ${pts(r.points_awarded)} vào số dư 🎉`)); }
+      else if (!lost) { launchConfetti(); showAlert(T('Congratulations! Show your phone number to staff to collect your prize.', 'Chúc mừng! Hãy đưa số điện thoại cho nhân viên để nhận quà.')); }
     } catch (e) { showAlert(e.message, 'danger'); $('spin-result').textContent = ''; }
     done.classList.remove('d-none');
     done.onclick = () => refresh().catch(err => showAlert(err.message, 'danger'));

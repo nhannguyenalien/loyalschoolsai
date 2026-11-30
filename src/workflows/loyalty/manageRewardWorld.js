@@ -21,6 +21,15 @@ const enumValue = (value, field, allowed) => {
   return value;
 };
 
+/** Giải "points" bắt buộc có số điểm, nếu không khách trúng mà không được cộng gì. */
+const prizeValue = (type, value) => {
+  if (type !== "points") return value || {};
+  const points = Number(value?.points);
+  if (!Number.isSafeInteger(points) || points < 1) throw new LoyaltyValidationError("value.points must be an integer >= 1 for a points prize.");
+  return { ...value, points };
+};
+const storedValue = (json) => { try { return JSON.parse(json || "{}"); } catch { return {}; } };
+
 export async function listManagedRewardWorld({ repository }) {
   const campaigns = await repository.listAllRewardCampaigns();
   return { campaigns: await Promise.all(campaigns.map(async campaign => ({ ...campaign, prizes: await repository.listAllCampaignPrizes(campaign.id) }))) };
@@ -57,11 +66,12 @@ export async function updateManagedCampaign({ repository, campaignId, input }) {
 
 export async function createManagedPrize({ repository, campaignId, input }) {
   if (!await repository.getRewardCampaign(campaignId)) throw new LoyaltyNotFoundError("Campaign was not found.");
+  const type = enumValue(input.prize_type, "prize_type", PRIZE_TYPES);
   return repository.createCampaignPrize({
     campaign_id: campaignId, name: requireNonEmpty(input.name, "name", 200),
-    prize_type: enumValue(input.prize_type, "prize_type", PRIZE_TYPES), weight: Number(input.weight) > 0 ? Number(input.weight) : (() => { throw new LoyaltyValidationError("weight must be greater than 0."); })(),
+    prize_type: type, weight: Number(input.weight) > 0 ? Number(input.weight) : (() => { throw new LoyaltyValidationError("weight must be greater than 0."); })(),
     max_wins: integer(input.max_wins ?? 0, "max_wins", 0), sort_order: integer(input.sort_order ?? 0, "sort_order", 0),
-    status: enumValue(input.status || "active", "status", PRIZE_STATUSES), value_json: JSON.stringify(input.value || {}),
+    status: enumValue(input.status || "active", "status", PRIZE_STATUSES), value_json: JSON.stringify(prizeValue(type, input.value)),
   });
 }
 
@@ -75,6 +85,10 @@ export async function updateManagedPrize({ repository, prizeId, input }) {
   if (input.max_wins !== undefined) patch.max_wins = integer(input.max_wins, "max_wins", 0);
   if (input.sort_order !== undefined) patch.sort_order = integer(input.sort_order, "sort_order", 0);
   if (input.status !== undefined) patch.status = enumValue(input.status, "status", PRIZE_STATUSES);
-  if (input.value !== undefined) patch.value_json = JSON.stringify(input.value || {});
+  const type = patch.prize_type ?? prize.prize_type;
+  // Tạm dừng một giải cũ chưa có số điểm vẫn được; bật lại hoặc đổi loại thì phải có.
+  if (input.value !== undefined || (type === "points" && (patch.prize_type !== undefined || patch.status === "active"))) {
+    patch.value_json = JSON.stringify(prizeValue(type, input.value !== undefined ? input.value : storedValue(prize.value_json)));
+  }
   return repository.updateCampaignPrize(prizeId, patch);
 }
