@@ -25,7 +25,7 @@ async function api(path, { method = "GET", body, auth = key, admin } = {}) {
   return { s: r.status, j };
 }
 const L = "/api/v1/loyalty", G = `${L}/games`, A = "/api/v1/admin/reward-world";
-let campaignId;
+let campaignId, pointsCampaignId;
 try {
   // ---- Auth & admin
   check("no auth → 401", (await api(`${L}/program`, { auth: null })).s === 401);
@@ -101,7 +101,7 @@ try {
   check("spin replay 200", replay.s === 200, replay);
   const rewards = await api(`${L}/reward-world/rewards?customer_ref=${R}`);
   check("rewards list 200", rewards.s === 200, rewards);
-  const won = results.find((x) => x?.status === "won");
+  const won = results.find((x) => x?.status === "won" && x.prize_type !== "points"); // giải điểm đã tự nhận, kiểm tra riêng bên dưới
   if (won) {
     const c1 = await api(`${L}/reward-world/results/${won.id}/claim`, { method: "POST", body: { claim_note: "ok" } });
     check("claim 201", c1.s === 201, c1);
@@ -111,6 +111,32 @@ try {
   const nowin = results.find((x) => x?.status === "no_win");
   if (nowin) check("claim no_win 409", (await api(`${L}/reward-world/results/${nowin.id}/claim`, { method: "POST", body: {} })).s === 409);
   check("claim missing 404", (await api(`${L}/reward-world/results/nope/claim`, { method: "POST", body: {} })).s === 404);
+
+  // ---- Giải điểm: chiến dịch chỉ có giải điểm nên kết quả luôn xác định
+  const pc = await api(`${A}/campaigns`, { method: "POST", auth: null, admin: ADMIN, body: { name: `E2E points ${tenant}`, status: "active", spend_per_spin_minor: 1000000, max_spins_per_sale: 2 } });
+  pointsCampaignId = pc.j?.id;
+  const addPrize = (value) => api(`${A}/campaigns/${pointsCampaignId}/prizes`, { method: "POST", auth: null, admin: ADMIN, body: { name: "25 điểm", prize_type: "points", weight: 1, value } });
+  check("giải điểm thiếu số điểm → 400", (await addPrize({})).s === 400);
+  check("giải điểm 201", (await addPrize({ points: 25 })).s === 201);
+  await api(`${L}/reward-world/campaigns/${pointsCampaignId}/join`, { method: "POST" });
+  const PR = "0911000111";
+  await api(`${L}/sales`, { method: "POST", body: { idempotency_key: "sp-points", customer_ref: PR, source_type: "pos", source_ref: "HD-P", amount_minor: 2000000 } });
+  const balanceOf = async () => (await api(`${L}/account?customer_ref=${PR}`)).j?.balance;
+  const before = await balanceOf();
+  const spinBody = { campaign_id: pointsCampaignId, customer_ref: PR, idempotency_key: "points-1" };
+  const ps = await api(`${L}/reward-world/spins`, { method: "POST", body: spinBody });
+  check("quay trúng điểm: trả points_awarded + balance", ps.s === 201 && ps.j?.points_awarded === 25 && ps.j?.balance === before + 25, ps.j);
+  check("quay trúng điểm: số dư tăng đúng", (await balanceOf()) === before + 25);
+  const again = await api(`${L}/reward-world/spins`, { method: "POST", body: spinBody });
+  check("gửi lại không cộng trùng", again.s === 200 && (await balanceOf()) === before + 25, again.j);
+  check("claim giải điểm → 200, không cộng trùng", (await api(`${L}/reward-world/results/${ps.j?.result?.id}/claim`, { method: "POST", body: {} })).s === 200 && (await balanceOf()) === before + 25);
+  const mine = (await api(`${L}/reward-world/rewards?customer_ref=${PR}`)).j?.rewards || [];
+  check("giải điểm đã đánh dấu nhận", mine.length === 1 && mine[0].status === "claimed" && Boolean(mine[0].claim), mine);
+  const slug = tenant; // e2e-xxxxxxxx hợp lệ làm slug
+  await api(`${L}/store-page`);
+  await api(`${L}/store-page`, { method: "PUT", body: { slug } });
+  const pubSpin = await api(`/api/v1/public/${slug}/spin`, { method: "POST", auth: null, body: { phone: PR, campaign_id: pointsCampaignId, request_id: crypto.randomUUID() } });
+  check("trang khách quay trúng điểm", pubSpin.s === 201 && pubSpin.j?.points_awarded === 25 && (await balanceOf()) === before + 50, pubSpin.j);
 
   // ---- Games: settings, check-in, streak
   const gs = await api(`${G}/settings`);
@@ -231,7 +257,8 @@ try {
 } finally {
   const tables = ["game_treasure_claims","game_treasures","game_gifts","game_draw_winners","game_draw_tickets","game_draws","game_mission_claims","game_missions","game_streak_rewards","game_checkins","game_settings","reward_claims","reward_spin_results","reward_spin_entitlements","reward_store_joins","loyalty_ledger","loyalty_customers","loyalty_programs","api_keys"];
   for (const tb of tables) { try { await sql.query(`DELETE FROM ${tb} WHERE tenant=$1`, [tenant]); } catch (e) { console.log("cleanup", tb, e.message); } }
-  if (campaignId) { await sql.query("DELETE FROM reward_campaign_prizes WHERE campaign_id=$1", [campaignId]); await sql.query("DELETE FROM reward_store_joins WHERE campaign_id=$1", [campaignId]); await sql.query("DELETE FROM reward_campaigns WHERE id=$1", [campaignId]); }
+  await sql.query("DELETE FROM store_pages WHERE tenant=$1", [tenant]);
+  for (const id of [campaignId, pointsCampaignId].filter(Boolean)) { await sql.query("DELETE FROM reward_campaign_prizes WHERE campaign_id=$1", [id]); await sql.query("DELETE FROM reward_store_joins WHERE campaign_id=$1", [id]); await sql.query("DELETE FROM reward_campaigns WHERE id=$1", [id]); }
   const left = await sql.query("SELECT count(*)::int n FROM loyalty_ledger WHERE tenant=$1", [tenant]);
   console.log(`PASS ${pass}  FAIL ${fails.length}  (còn dữ liệu test: ${left[0].n})`);
   for (const f of fails) console.log(" ✖", f);
